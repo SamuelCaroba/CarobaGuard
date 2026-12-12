@@ -149,12 +149,7 @@ impl SystemdService {
         Ok(raw
             .into_iter()
             .map(|unit| {
-                let unit_type = unit
-                    .unit
-                    .rsplit('.')
-                    .next()
-                    .unwrap_or("service")
-                    .to_owned();
+                let unit_type = unit.unit.rsplit('.').next().unwrap_or("service").to_owned();
                 UnitSummary {
                     name: unit.unit,
                     unit_type,
@@ -330,8 +325,7 @@ fn is_safe_unit_chars(unit: &str) -> bool {
         && !unit.starts_with('-')
         && unit.len() <= 256
         && unit.bytes().all(|byte| {
-            byte.is_ascii_alphanumeric()
-                || matches!(byte, b'_' | b'-' | b'.' | b'@' | b':' | b'\\')
+            byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.' | b'@' | b':' | b'\\')
         })
 }
 
@@ -339,8 +333,22 @@ fn validate_priority(priority: &str) -> anyhow::Result<()> {
     anyhow::ensure!(
         matches!(
             priority,
-            "emerg" | "alert" | "crit" | "err" | "warning" | "notice" | "info" | "debug"
-                | "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7"
+            "emerg"
+                | "alert"
+                | "crit"
+                | "err"
+                | "warning"
+                | "notice"
+                | "info"
+                | "debug"
+                | "0"
+                | "1"
+                | "2"
+                | "3"
+                | "4"
+                | "5"
+                | "6"
+                | "7"
         ),
         "invalid journal priority"
     );
@@ -400,13 +408,9 @@ pub async fn units(
     Query(query): Query<UnitsQuery>,
 ) -> ApiResult<Json<Vec<UnitSummary>>> {
     let kind = query.kind.as_deref().unwrap_or("service");
-    Ok(Json(
-        state
-            .systemd
-            .units_of_kind(kind)
-            .await
-            .map_err(|error| ApiError::service_unavailable(error.to_string()))?,
-    ))
+    Ok(Json(state.systemd.units_of_kind(kind).await.map_err(
+        |error| ApiError::service_unavailable(error.to_string()),
+    )?))
 }
 
 pub async fn details(

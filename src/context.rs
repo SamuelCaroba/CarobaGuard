@@ -151,8 +151,7 @@ fn assemble(sections: Vec<(String, String)>) -> String {
         if remaining < name.len() + 48 {
             break;
         }
-        let mut block =
-            format!("\n<untrusted_data name=\"{name}\">\n{value}\n</untrusted_data>\n");
+        let mut block = format!("\n<untrusted_data name=\"{name}\">\n{value}\n</untrusted_data>\n");
         truncate_utf8(&mut block, remaining);
         output.push_str(&block);
     }

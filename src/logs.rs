@@ -98,7 +98,12 @@ pub async fn events(
             )
             .await?
         }
-        LogSource::Systemd => systemd_stream(state.systemd.clone(), &query.target, tail, query.priority.as_deref())?,
+        LogSource::Systemd => systemd_stream(
+            state.systemd.clone(),
+            &query.target,
+            tail,
+            query.priority.as_deref(),
+        )?,
     };
 
     let events = stream! {

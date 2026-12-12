@@ -30,7 +30,10 @@ pub struct AlertRecord {
     pub acknowledged_at: Option<i64>,
 }
 
-pub async fn list(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json<Vec<AlertRecord>>> {
+pub async fn list(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> ApiResult<Json<Vec<AlertRecord>>> {
     user.role.require(Role::Viewer)?;
     let rows = sqlx::query_as::<_, AlertRecord>(
         "SELECT id, kind, severity, title, details, source, active, first_seen_at, last_seen_at, acknowledged_at \
@@ -80,7 +83,9 @@ pub async fn acknowledge(
         },
     )
     .await;
-    Ok(Json(serde_json::json!({ "ok": true, "acknowledged_at": now })))
+    Ok(Json(
+        serde_json::json!({ "ok": true, "acknowledged_at": now }),
+    ))
 }
 
 pub async fn evaluate_snapshot(pool: &SqlitePool, snapshot: &SystemSnapshot) -> anyhow::Result<()> {

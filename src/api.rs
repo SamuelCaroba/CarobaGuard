@@ -66,12 +66,12 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/doctor", get(doctor::run))
         .route("/api/v1/alerts", get(alerts::list))
         .route("/api/v1/alerts/{id}/ack", post(alerts::acknowledge))
-        .route(
-            "/api/v1/backups",
-            get(backups::list).post(backups::create),
-        )
+        .route("/api/v1/backups", get(backups::list).post(backups::create))
         .route("/api/v1/backups/{id}", delete(backups::remove))
-        .route("/api/v1/automation/runs", get(backups::list_automation_runs))
+        .route(
+            "/api/v1/automation/runs",
+            get(backups::list_automation_runs),
+        )
         .route("/api/v1/opencode/status", get(opencode::status))
         .route("/api/v1/opencode/start", post(opencode::start))
         .route("/api/v1/opencode/stop", post(opencode::stop))

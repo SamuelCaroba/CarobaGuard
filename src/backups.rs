@@ -209,7 +209,8 @@ pub async fn remove(
     .ok_or_else(|| ApiError::not_found("backup not found"))?;
 
     let backups_dir = backups_dir(&state.config.data_dir);
-    let file_removed = remove_backup_file_if_inside(&backups_dir, Path::new(&row.destination)).await;
+    let file_removed =
+        remove_backup_file_if_inside(&backups_dir, Path::new(&row.destination)).await;
 
     sqlx::query("DELETE FROM backups WHERE id = ?")
         .bind(&id)
@@ -264,9 +265,8 @@ pub async fn run_maintenance_cycle(state: &AppState) {
         .unwrap_or_else(|error| format!("alert evaluation failed: {error}"));
     let duration_ms = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
     let now = Utc::now().timestamp();
-    let summary = format!(
-        "pruned {auth_pruned} auth row(s), {audit_pruned} audit row(s); {alert_summary}"
-    );
+    let summary =
+        format!("pruned {auth_pruned} auth row(s), {audit_pruned} audit row(s); {alert_summary}");
     let _ = sqlx::query(
         "INSERT INTO automation_runs(id, job_name, status, summary, details_json, duration_ms, ran_at) \
          VALUES(?, 'hourly_maintenance', 'ok', ?, ?, ?, ?)",
@@ -296,9 +296,7 @@ fn backups_dir(data_dir: &Path) -> PathBuf {
 }
 
 async fn verify_sqlite_integrity(path: &Path) -> anyhow::Result<()> {
-    let options = SqliteConnectOptions::new()
-        .filename(path)
-        .read_only(true);
+    let options = SqliteConnectOptions::new().filename(path).read_only(true);
     let pool = SqlitePool::connect_with(options).await?;
     let check: String = sqlx::query_scalar("PRAGMA integrity_check")
         .fetch_one(&pool)

@@ -323,8 +323,7 @@ fn finding(
     confidence: f32,
     evidence: serde_json::Value,
 ) -> Finding {
-    let (causes, recommendations, impact, suggested_action) =
-        diagnose_hints(category, severity);
+    let (causes, recommendations, impact, suggested_action) = diagnose_hints(category, severity);
     Finding {
         category,
         severity,
