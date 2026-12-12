@@ -133,6 +133,7 @@ pub struct TelemetryService {
     performance_mode: Arc<AtomicBool>,
     db_writes: Arc<AtomicU64>,
     sse_bytes: Arc<AtomicU64>,
+    #[allow(dead_code)]
     started: Instant,
     db: SqlitePool,
 }

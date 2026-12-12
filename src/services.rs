@@ -247,6 +247,7 @@ impl SystemdService {
         Ok(String::from_utf8_lossy(&output).into_owned())
     }
 
+    #[allow(dead_code)]
     pub(crate) fn follow_logs_command(&self, unit: &str, lines: usize) -> anyhow::Result<Command> {
         self.follow_logs_command_filtered(unit, lines, None)
     }

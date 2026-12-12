@@ -213,13 +213,13 @@ fn redact_url_credentials(line: &str) -> String {
             .find(|c: char| c.is_whitespace() || matches!(c, '/' | '?' | '#' | '"' | '\''))
             .unwrap_or(after_scheme.len());
         let authority = &after_scheme[..authority_end];
-        if let Some(at_pos) = authority.rfind('@') {
-            if authority[..at_pos].contains(':') {
-                result.push_str("[REDACTED]@");
-                result.push_str(&authority[at_pos + 1..]);
-                rest = &after_scheme[authority_end..];
-                continue;
-            }
+        if let Some(at_pos) = authority.rfind('@')
+            && authority[..at_pos].contains(':')
+        {
+            result.push_str("[REDACTED]@");
+            result.push_str(&authority[at_pos + 1..]);
+            rest = &after_scheme[authority_end..];
+            continue;
         }
         rest = after_scheme;
     }
