@@ -2010,6 +2010,7 @@ mod tests {
             role: Role::Admin,
             session_id: "s".into(),
             csrf_token: "c".into(),
+            expires_at: 3600,
         };
         assert!(ensure_mode_authorized(&user, AiPermissionMode::Unrestricted, None).is_err());
         assert!(

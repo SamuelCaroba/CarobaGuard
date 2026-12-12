@@ -47,6 +47,7 @@
           <button class="nav-item" data-page="projects">Projects</button>
           <button class="nav-item" data-page="doctor">Server Doctor</button>
           <button class="nav-item" data-page="audit">Audit Log</button>
+          <button class="nav-item" data-page="admin">Segurança &amp; Ops</button>
         </nav>
         <div class="sidebar-footer">
           <div class="connection"><i></i><span>Daemon conectado</span></div>
@@ -73,6 +74,7 @@
         <div id="toast" class="toast" role="status" hidden></div>
 
         <section class="page active" id="page-overview">
+          <div id="overview-alerts" class="alert-strip" hidden></div>
           <div class="summary-grid">
             <article class="metric-card accent-green">
               <div class="metric-heading"><span>CPU</span><b id="cpu-percent">—</b></div>
@@ -136,20 +138,46 @@
 
         <section class="page" id="page-docker">
           <div class="section-toolbar">
-            <div><p class="eyebrow">DOCKER ENGINE</p><h2>Containers</h2><p id="docker-status" class="section-status">Verificando socket…</p></div>
-            <button id="refresh-docker" class="secondary">Atualizar</button>
+            <div><p class="eyebrow">DOCKER ENGINE</p><h2>Containers &amp; Recursos</h2><p id="docker-status" class="section-status">Verificando socket…</p></div>
+            <div class="toolbar-actions">
+              <div class="subtabs" id="docker-tabs" role="tablist">
+                <button type="button" class="subtab active" data-docker-tab="containers">Containers</button>
+                <button type="button" class="subtab" data-docker-tab="images">Imagens</button>
+                <button type="button" class="subtab" data-docker-tab="volumes">Volumes</button>
+                <button type="button" class="subtab" data-docker-tab="networks">Redes</button>
+              </div>
+              <button id="refresh-docker" class="secondary">Atualizar</button>
+            </div>
           </div>
-          <div class="table-shell">
+          <div class="table-shell" id="docker-panel-containers">
             <table>
               <thead><tr><th>Container</th><th>Imagem</th><th>Estado</th><th>Compose</th><th>Criado</th><th class="align-right">Ações</th></tr></thead>
               <tbody id="docker-rows"><tr><td colspan="6" class="table-empty">Carregando containers…</td></tr></tbody>
+            </table>
+          </div>
+          <div class="table-shell" id="docker-panel-images" hidden>
+            <table>
+              <thead><tr><th>Tags</th><th>ID</th><th>Tamanho</th><th>Criado</th></tr></thead>
+              <tbody id="docker-images-rows"><tr><td colspan="4" class="table-empty">Carregando imagens…</td></tr></tbody>
+            </table>
+          </div>
+          <div class="table-shell" id="docker-panel-volumes" hidden>
+            <table>
+              <thead><tr><th>Volume</th><th>Driver</th><th>Mountpoint</th></tr></thead>
+              <tbody id="docker-volumes-rows"><tr><td colspan="3" class="table-empty">Carregando volumes…</td></tr></tbody>
+            </table>
+          </div>
+          <div class="table-shell" id="docker-panel-networks" hidden>
+            <table>
+              <thead><tr><th>Rede</th><th>Driver</th><th>Escopo</th><th>ID</th></tr></thead>
+              <tbody id="docker-networks-rows"><tr><td colspan="4" class="table-empty">Carregando redes…</td></tr></tbody>
             </table>
           </div>
         </section>
         <section class="page" id="page-services">
           <div class="section-toolbar">
             <div><p class="eyebrow">SYSTEMD</p><h2>Serviços</h2><p id="services-status" class="section-status">Verificando systemd…</p></div>
-            <div class="toolbar-actions"><input id="service-filter" class="compact-input" placeholder="Filtrar serviços"><button id="refresh-services" class="secondary">Atualizar</button></div>
+            <div class="toolbar-actions"><select id="service-kind" class="compact-input" aria-label="Tipo de unit"><option value="service">Services</option><option value="timer">Timers</option><option value="socket">Sockets</option><option value="all">Todos</option></select><input id="service-filter" class="compact-input" placeholder="Filtrar unidades"><button id="refresh-services" class="secondary">Atualizar</button></div>
           </div>
           <div class="table-shell">
             <table>
@@ -275,13 +303,98 @@
           <div id="doctor-findings" class="doctor-grid"><div class="doctor-empty">A auditoria não modifica o servidor.</div></div>
         </section>
         <section class="page" id="page-audit">
-          <div class="section-toolbar"><div><p class="eyebrow">OPERATIONS TRAIL</p><h2>Audit Log</h2><p class="section-status">Ações manuais e de IA registradas pelo backend.</p></div><button id="refresh-audit" class="secondary">Atualizar</button></div>
+          <div class="section-toolbar">
+            <div><p class="eyebrow">OPERATIONS TRAIL</p><h2>Audit Log</h2><p class="section-status">Ações manuais e de IA registradas pelo backend.</p></div>
+            <div class="toolbar-actions">
+              <select id="audit-origin" class="compact-input" aria-label="Origem"><option value="">Todas origens</option><option value="manual">Manual</option><option value="ai">IA</option></select>
+              <select id="audit-result" class="compact-input" aria-label="Resultado"><option value="">Todos resultados</option><option value="success">Sucesso</option><option value="failure">Falha</option><option value="denied">Negado</option></select>
+              <input id="audit-actor" class="compact-input" placeholder="Ator">
+              <input id="audit-action" class="compact-input" placeholder="Ação">
+              <button id="refresh-audit" class="secondary">Atualizar</button>
+            </div>
+          </div>
           <div class="table-shell">
             <table><thead><tr><th>Horário</th><th>Ator</th><th>Origem</th><th>Ação</th><th>Alvo</th><th>Resultado</th><th>Duração</th></tr></thead><tbody id="audit-rows"><tr><td colspan="7" class="table-empty">Nenhuma operação registrada.</td></tr></tbody></table>
           </div>
         </section>
+
+        <section class="page" id="page-admin">
+          <div class="section-toolbar">
+            <div><p class="eyebrow">OPERAÇÕES &amp; GOVERNANÇA</p><h2>Segurança, Alertas &amp; Backups</h2><p class="section-status">Gestão de acesso, alertas ativos, backups SQLite verificados e manutenção periódica.</p></div>
+            <button id="refresh-admin" class="secondary">Atualizar tudo</button>
+          </div>
+          <div class="admin-grid">
+            <article class="panel admin-wide">
+              <div class="panel-heading"><div><p class="eyebrow">MONITORAMENTO</p><h2>Alertas</h2></div></div>
+              <div class="table-shell">
+                <table><thead><tr><th>Alerta</th><th>Severidade</th><th>Detalhes</th><th>Visto por último</th><th class="align-right">Ações</th></tr></thead><tbody id="alerts-rows"><tr><td colspan="5" class="table-empty">Nenhum alerta registrado.</td></tr></tbody></table>
+              </div>
+            </article>
+
+            <article class="panel admin-wide" id="backups-panel">
+              <div class="panel-heading">
+                <div><p class="eyebrow">SQLITE SNAPSHOTS</p><h2>Backups &amp; Integridade</h2></div>
+                <form id="backup-form" class="inline-form">
+                  <input id="backup-name" class="compact-input" placeholder="Rótulo opcional (ex.: pre-upgrade)" maxlength="64">
+                  <button type="submit" class="primary compact-button">Criar backup</button>
+                </form>
+              </div>
+              <div class="table-shell">
+                <table><thead><tr><th>Nome</th><th>Status</th><th>Tamanho</th><th>Criado em</th><th class="align-right">Ações</th></tr></thead><tbody id="backups-rows"><tr><td colspan="5" class="table-empty">Nenhum backup registrado.</td></tr></tbody></table>
+              </div>
+            </article>
+
+            <article class="panel admin-wide">
+              <div class="panel-heading"><div><p class="eyebrow">ROTINA HORÁRIA</p><h2>Histórico de Automação</h2></div></div>
+              <div class="table-shell">
+                <table><thead><tr><th>Tarefa</th><th>Status</th><th>Resumo</th><th>Duração</th><th>Executado em</th></tr></thead><tbody id="automation-rows"><tr><td colspan="5" class="table-empty">Nenhuma execução registrada.</td></tr></tbody></table>
+              </div>
+            </article>
+
+            <article class="panel">
+              <div class="panel-heading"><div><p class="eyebrow">CONTA ATUAL</p><h2>Alterar Senha</h2></div></div>
+              <form id="password-form" class="admin-form">
+                <label for="current-password">Senha atual</label>
+                <input id="current-password" type="password" autocomplete="current-password" required>
+                <label for="new-password">Nova senha (mín. 12 caracteres)</label>
+                <input id="new-password" type="password" minlength="12" autocomplete="new-password" required>
+                <button type="submit" class="primary compact-button">Atualizar senha</button>
+              </form>
+            </article>
+
+            <article class="panel">
+              <div class="panel-heading"><div><p class="eyebrow">AUTENTICAÇÃO</p><h2>Sessões Ativas</h2></div></div>
+              <div class="table-shell">
+                <table><thead><tr><th>Usuário</th><th>IP</th><th>Expira</th><th class="align-right">Ação</th></tr></thead><tbody id="sessions-rows"><tr><td colspan="4" class="table-empty">Carregando sessões…</td></tr></tbody></table>
+              </div>
+            </article>
+
+            <article class="panel admin-wide" id="users-panel" hidden>
+              <div class="panel-heading">
+                <div><p class="eyebrow">CONTROLE DE ACESSO (RBAC)</p><h2>Usuários</h2></div>
+                <form id="create-user-form" class="inline-form">
+                  <input id="new-user-name" class="compact-input" placeholder="Usuário" maxlength="64" required>
+                  <input id="new-user-password" class="compact-input" type="password" placeholder="Senha (12+ chars)" minlength="12" required>
+                  <select id="new-user-role" class="compact-input" aria-label="Função"><option value="viewer">Viewer</option><option value="operator">Operator</option><option value="admin">Admin</option></select>
+                  <button type="submit" class="primary compact-button">Criar usuário</button>
+                </form>
+              </div>
+              <div class="table-shell">
+                <table><thead><tr><th>Usuário</th><th>Função</th><th>Status</th><th>Criado em</th><th class="align-right">Ações</th></tr></thead><tbody id="users-rows"><tr><td colspan="5" class="table-empty">Carregando usuários…</td></tr></tbody></table>
+              </div>
+            </article>
+          </div>
+        </section>
       </main>
     </div>
+    <dialog id="confirm-dialog">
+      <div class="dialog-heading"><div><p class="eyebrow">CONFIRMAÇÃO</p><h2 id="confirm-title">Confirmar ação</h2></div><button id="close-confirm" class="icon-button" aria-label="Fechar">×</button></div>
+      <p id="confirm-message" class="confirm-message"></p>
+      <div class="confirm-actions">
+        <button id="confirm-cancel" type="button" class="secondary">Cancelar</button>
+        <button id="confirm-accept" type="button" class="primary compact-button">Confirmar</button>
+      </div>
+    </dialog>
     <dialog id="log-dialog">
       <div class="dialog-heading"><div><p class="eyebrow">LOG VIEWER</p><h2 id="log-title">Logs</h2></div><button id="close-logs" class="icon-button" aria-label="Fechar">×</button></div>
       <div class="log-toolbar"><span id="log-source">—</span><button id="copy-logs" class="secondary small-button">Copiar</button></div>

@@ -1,8 +1,8 @@
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use anyhow::Context;
 use carobaguard::{
-    AppState, api, config::Config, db, docker::DockerService, logs::LogService,
+    AppState, api, backups, config::Config, db, docker::DockerService, logs::LogService,
     opencode::OpenCodeManager, services::SystemdService, telemetry::TelemetryService,
     terminal::TerminalService,
 };
@@ -41,6 +41,16 @@ async fn main() -> anyhow::Result<()> {
         terminal,
         logs,
     };
+
+    let maintenance_state = state.clone();
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(Duration::from_secs(3600));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            interval.tick().await;
+            backups::run_maintenance_cycle(&maintenance_state).await;
+        }
+    });
 
     let app = api::router(state);
     let listener = tokio::net::TcpListener::bind(config.bind)

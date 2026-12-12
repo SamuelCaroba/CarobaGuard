@@ -7,16 +7,16 @@ use axum::{
     extract::{Query, State},
     http::{HeaderMap, HeaderValue, StatusCode, Uri, header},
     response::{IntoResponse, Response, Sse, sse::Event},
-    routing::{get, post},
+    routing::{delete, get, patch, post},
 };
 use rust_embed::RustEmbed;
 use serde::{Deserialize, Serialize};
 use tower_http::{compression::CompressionLayer, trace::TraceLayer};
 
 use crate::{
-    AppState, audit,
+    AppState, alerts, audit,
     auth::{self, AuthUser, Role},
-    docker, doctor,
+    backups, docker, doctor,
     error::{ApiError, ApiResult},
     logs, opencode, projects, services,
     telemetry::{SystemSnapshot, TelemetryProfile},
@@ -33,12 +33,23 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/auth/login", post(auth::login))
         .route("/api/v1/auth/me", get(auth::me))
         .route("/api/v1/auth/logout", post(auth::logout))
+        .route("/api/v1/auth/password", post(auth::change_password))
+        .route("/api/v1/auth/sessions", get(auth::list_sessions))
+        .route("/api/v1/auth/sessions/{id}", delete(auth::revoke_session))
+        .route(
+            "/api/v1/users",
+            get(auth::list_users).post(auth::create_user),
+        )
+        .route("/api/v1/users/{id}", patch(auth::update_user))
         .route("/api/v1/metrics/current", get(current_metrics))
         .route("/api/v1/metrics/history", get(metric_history))
         .route("/api/v1/metrics/events", get(metric_events))
         .route("/api/v1/metrics/config", post(configure_metrics))
         .route("/api/v1/docker/status", get(docker::status))
         .route("/api/v1/docker/containers", get(docker::containers))
+        .route("/api/v1/docker/images", get(docker::images))
+        .route("/api/v1/docker/volumes", get(docker::volumes))
+        .route("/api/v1/docker/networks", get(docker::networks))
         .route("/api/v1/docker/containers/{id}", get(docker::inspect))
         .route("/api/v1/docker/containers/{id}/stats", get(docker::stats))
         .route("/api/v1/docker/containers/{id}/logs", get(docker::logs))
@@ -53,6 +64,14 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/services/{unit}/actions", post(services::action))
         .route("/api/v1/audit", get(audit::list))
         .route("/api/v1/doctor", get(doctor::run))
+        .route("/api/v1/alerts", get(alerts::list))
+        .route("/api/v1/alerts/{id}/ack", post(alerts::acknowledge))
+        .route(
+            "/api/v1/backups",
+            get(backups::list).post(backups::create),
+        )
+        .route("/api/v1/backups/{id}", delete(backups::remove))
+        .route("/api/v1/automation/runs", get(backups::list_automation_runs))
         .route("/api/v1/opencode/status", get(opencode::status))
         .route("/api/v1/opencode/start", post(opencode::start))
         .route("/api/v1/opencode/stop", post(opencode::stop))
@@ -93,10 +112,7 @@ pub fn router(state: AppState) -> Router {
             "/api/v1/projects",
             get(projects::list).post(projects::register),
         )
-        .route(
-            "/api/v1/projects/{id}",
-            axum::routing::delete(projects::remove),
-        )
+        .route("/api/v1/projects/{id}", delete(projects::remove))
         .fallback(static_asset)
         .layer(CompressionLayer::new())
         .layer(TraceLayer::new_for_http())
@@ -123,20 +139,30 @@ async fn current_metrics(State(state): State<AppState>, _user: AuthUser) -> Json
 #[derive(Deserialize)]
 struct HistoryQuery {
     limit: Option<i64>,
+    compact: Option<bool>,
 }
 
 async fn metric_history(
     State(state): State<AppState>,
     _user: AuthUser,
     Query(query): Query<HistoryQuery>,
-) -> ApiResult<Json<Vec<SystemSnapshot>>> {
-    Ok(Json(
-        state
+) -> ApiResult<Response> {
+    let limit = query.limit.unwrap_or(240);
+    if query.compact.unwrap_or(false) {
+        let points = state
             .telemetry
-            .history(query.limit.unwrap_or(240))
+            .compact_history(limit)
             .await
-            .map_err(ApiError::internal)?,
-    ))
+            .map_err(ApiError::internal)?;
+        Ok(Json(points).into_response())
+    } else {
+        let snapshots = state
+            .telemetry
+            .history(limit)
+            .await
+            .map_err(ApiError::internal)?;
+        Ok(Json(snapshots).into_response())
+    }
 }
 
 async fn metric_events(

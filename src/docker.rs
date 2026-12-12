@@ -241,6 +241,18 @@ impl DockerService {
         Ok(response.into_body())
     }
 
+    pub async fn images(&self) -> anyhow::Result<serde_json::Value> {
+        self.get_json("/images/json").await
+    }
+
+    pub async fn volumes(&self) -> anyhow::Result<serde_json::Value> {
+        self.get_json("/volumes").await
+    }
+
+    pub async fn networks(&self) -> anyhow::Result<serde_json::Value> {
+        self.get_json("/networks").await
+    }
+
     pub async fn action(&self, id: &str, action: &ContainerAction) -> anyhow::Result<()> {
         validate_container_id(id)?;
         let operation = match action {
@@ -412,6 +424,36 @@ fn decode_docker_log_stream(bytes: &[u8]) -> String {
 
 pub async fn status(State(state): State<AppState>, _user: AuthUser) -> Json<DockerStatus> {
     Json(state.docker.status().await)
+}
+
+pub async fn images(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> ApiResult<Json<serde_json::Value>> {
+    user.role.require(Role::Viewer)?;
+    Ok(Json(state.docker.images().await.map_err(|error| {
+        ApiError::service_unavailable(error.to_string())
+    })?))
+}
+
+pub async fn volumes(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> ApiResult<Json<serde_json::Value>> {
+    user.role.require(Role::Viewer)?;
+    Ok(Json(state.docker.volumes().await.map_err(|error| {
+        ApiError::service_unavailable(error.to_string())
+    })?))
+}
+
+pub async fn networks(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> ApiResult<Json<serde_json::Value>> {
+    user.role.require(Role::Viewer)?;
+    Ok(Json(state.docker.networks().await.map_err(|error| {
+        ApiError::service_unavailable(error.to_string())
+    })?))
 }
 
 pub async fn containers(

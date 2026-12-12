@@ -40,3 +40,6 @@ paths receive allowlist or canonicalization checks before privileged use.
 - Malicious repositories: project paths are canonicalized beneath configured
   roots. Read-only Git commands use fixed arguments with hooks, fsmonitor, pagers
   and optional locks disabled, plus bounded output and execution time.
+
+- Context & log redaction: `context.rs` redacts credentials in URLs, Bearer/Basic headers, known token prefixes, private key blocks, and sensitive `KEY=value` pairs across all sections (including container/journal logs and project metadata) and wraps untrusted data in `<untrusted_data>` boundaries.
+- Proxy-aware rate limiting: `X-Forwarded-For` / `X-Real-IP` are honored only when the TCP peer is explicitly listed in `CAROBAGUARD_TRUSTED_PROXIES`, combined with per-username login throttling and periodic pruning of expired sessions and login attempts.

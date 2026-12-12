@@ -71,6 +71,17 @@ pub struct Temperature {
     pub celsius: f64,
 }
 
+#[derive(Clone, Debug, Serialize)]
+pub struct TelemetryHistoryPoint {
+    pub sampled_at: i64,
+    pub cpu_percent: f64,
+    pub memory_percent: f64,
+    pub network_rx_bytes_per_sec: f64,
+    pub network_tx_bytes_per_sec: f64,
+    pub disk_read_bytes_per_sec: f64,
+    pub disk_write_bytes_per_sec: f64,
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct SelfMetrics {
     pub cpu_percent: f64,
@@ -215,6 +226,46 @@ impl TelemetryService {
         Ok(samples)
     }
 
+    pub async fn compact_history(&self, limit: i64) -> anyhow::Result<Vec<TelemetryHistoryPoint>> {
+        #[derive(sqlx::FromRow)]
+        struct Row {
+            sampled_at: i64,
+            cpu_percent: f64,
+            memory_used_bytes: i64,
+            memory_total_bytes: i64,
+            network_rx_bytes_per_sec: f64,
+            network_tx_bytes_per_sec: f64,
+            disk_read_bytes_per_sec: f64,
+            disk_write_bytes_per_sec: f64,
+        }
+        let mut rows = sqlx::query_as::<_, Row>(
+            "SELECT sampled_at, cpu_percent, memory_used_bytes, memory_total_bytes,              network_rx_bytes_per_sec, network_tx_bytes_per_sec,              disk_read_bytes_per_sec, disk_write_bytes_per_sec              FROM telemetry_samples ORDER BY sampled_at DESC LIMIT ?",
+        )
+        .bind(limit.clamp(1, 1000))
+        .fetch_all(&self.db)
+        .await?;
+        rows.reverse();
+        Ok(rows
+            .into_iter()
+            .map(|row| {
+                let memory_percent = if row.memory_total_bytes > 0 {
+                    (row.memory_used_bytes as f64 / row.memory_total_bytes as f64) * 100.0
+                } else {
+                    0.0
+                };
+                TelemetryHistoryPoint {
+                    sampled_at: row.sampled_at,
+                    cpu_percent: row.cpu_percent,
+                    memory_percent,
+                    network_rx_bytes_per_sec: row.network_rx_bytes_per_sec,
+                    network_tx_bytes_per_sec: row.network_tx_bytes_per_sec,
+                    disk_read_bytes_per_sec: row.disk_read_bytes_per_sec,
+                    disk_write_bytes_per_sec: row.disk_write_bytes_per_sec,
+                }
+            })
+            .collect())
+    }
+
     fn spawn_collector(&self, mut previous: RawSnapshot) {
         let service = self.clone();
         tokio::spawn(async move {
@@ -238,9 +289,8 @@ impl TelemetryService {
                     .duration_since(previous.collected_at)
                     .as_secs_f64()
                     .max(0.001);
-                let writes = service.db_writes.load(Ordering::Relaxed);
-                let writes_per_minute =
-                    writes as f64 * 60.0 / service.started.elapsed().as_secs_f64().max(1.0);
+                let writes_delta = service.db_writes.swap(0, Ordering::Relaxed);
+                let writes_per_minute = writes_delta as f64 * 60.0 / elapsed;
                 let sse_bytes = service.sse_bytes.swap(0, Ordering::Relaxed);
                 let result = build_snapshot(
                     &previous,
@@ -271,6 +321,9 @@ impl TelemetryService {
                     error!(%error, "failed to persist telemetry sample");
                 } else {
                     service.db_writes.fetch_add(1, Ordering::Relaxed);
+                }
+                if let Err(error) = crate::alerts::evaluate_snapshot(&service.db, &snapshot).await {
+                    error!(%error, "failed to evaluate telemetry alerts");
                 }
                 samples += 1;
                 if samples.is_multiple_of(240) {

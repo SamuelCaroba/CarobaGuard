@@ -160,6 +160,8 @@ function loadPage(page) {
   if (page === "doctor") loadDoctor();
   if (page === "ai") loadAi();
   if (page === "projects") loadProjects();
+  if (page === "admin") loadAdmin();
+  if (page === "overview") refreshOverviewAlerts();
 }
 
 window.addEventListener("carobaguard:toast", (event) => {
@@ -182,10 +184,14 @@ $("performance-mode").addEventListener("change", async (event) => {
 
 async function startMetrics() {
   try {
-    const history = await request("/api/v1/metrics/history?limit=240");
+    const [current, history] = await Promise.all([
+      request("/api/v1/metrics/current"),
+      request("/api/v1/metrics/history?limit=240&compact=true"),
+    ]);
     state.samples = history;
-    if (history.length) render(history[history.length - 1]);
+    render(current);
     drawHistory();
+    refreshOverviewAlerts();
   } catch (error) {
     toast(error.message, true);
   }
@@ -298,7 +304,7 @@ function drawHistory() {
     context.beginPath(); context.moveTo(0, y); context.lineTo(width, y); context.stroke();
   }
   if (state.samples.length < 2) return;
-  drawSeries(context, state.samples.map((sample) => sample.memory.percent), width, height, "#50a7ff");
+  drawSeries(context, state.samples.map((sample) => sample.memory_percent ?? sample.memory?.percent ?? 0), width, height, "#50a7ff");
   drawSeries(context, state.samples.map((sample) => sample.cpu_percent), width, height, "#45dfa2");
 }
 
@@ -343,9 +349,10 @@ function toast(message, error = false) {
   toastTimer = setTimeout(() => { $("toast").hidden = true; }, 4000);
 }
 
+let activeDockerTab = "containers";
+
 async function loadDocker() {
   $("docker-status").textContent = "Verificando socket…";
-  setTableMessage("docker-rows", 6, "Carregando containers…");
   try {
     const status = await request("/api/v1/docker/status");
     if (!status.available) {
@@ -354,12 +361,79 @@ async function loadDocker() {
       return;
     }
     $("docker-status").textContent = `Docker ${status.version} · ${status.socket}`;
-    const containers = await request("/api/v1/docker/containers");
-    renderContainers(containers);
+    if (activeDockerTab === "containers") {
+      setTableMessage("docker-rows", 6, "Carregando containers…");
+      renderContainers(await request("/api/v1/docker/containers"));
+    } else if (activeDockerTab === "images") {
+      setTableMessage("docker-images-rows", 4, "Carregando imagens…");
+      renderDockerImages(await request("/api/v1/docker/images"));
+    } else if (activeDockerTab === "volumes") {
+      setTableMessage("docker-volumes-rows", 3, "Carregando volumes…");
+      renderDockerVolumes(await request("/api/v1/docker/volumes"));
+    } else if (activeDockerTab === "networks") {
+      setTableMessage("docker-networks-rows", 4, "Carregando redes…");
+      renderDockerNetworks(await request("/api/v1/docker/networks"));
+    }
   } catch (error) {
     $("docker-status").textContent = error.message;
     setTableMessage("docker-rows", 6, "Falha ao consultar Docker.");
   }
+}
+
+function renderDockerImages(images) {
+  if (!Array.isArray(images) || !images.length) {
+    setTableMessage("docker-images-rows", 4, "Nenhuma imagem encontrada.");
+    return;
+  }
+  const rows = images.map((img) => {
+    const row = document.createElement("tr");
+    const tags = Array.isArray(img.RepoTags) && img.RepoTags.length ? img.RepoTags.join(", ") : "<none>";
+    const shortId = String(img.Id || "").replace(/^sha256:/, "").slice(0, 12);
+    row.append(
+      tableCell(tags, "primary-cell"),
+      tableCell(shortId, "secondary-cell"),
+      tableCell(bytes(img.Size || 0)),
+      tableCell(img.Created ? new Date(img.Created * 1000).toLocaleDateString() : "—"),
+    );
+    return row;
+  });
+  $("docker-images-rows").replaceChildren(...rows);
+}
+
+function renderDockerVolumes(payload) {
+  const volumes = Array.isArray(payload?.Volumes) ? payload.Volumes : [];
+  if (!volumes.length) {
+    setTableMessage("docker-volumes-rows", 3, "Nenhum volume encontrado.");
+    return;
+  }
+  const rows = volumes.map((vol) => {
+    const row = document.createElement("tr");
+    row.append(
+      tableCell(vol.Name || "—", "primary-cell"),
+      tableCell(vol.Driver || "local"),
+      tableCell(vol.Mountpoint || "—", "secondary-cell"),
+    );
+    return row;
+  });
+  $("docker-volumes-rows").replaceChildren(...rows);
+}
+
+function renderDockerNetworks(networks) {
+  if (!Array.isArray(networks) || !networks.length) {
+    setTableMessage("docker-networks-rows", 4, "Nenhuma rede encontrada.");
+    return;
+  }
+  const rows = networks.map((net) => {
+    const row = document.createElement("tr");
+    row.append(
+      tableCell(net.Name || "—", "primary-cell"),
+      tableCell(net.Driver || "—"),
+      tableCell(net.Scope || "—"),
+      tableCell(String(net.Id || "").slice(0, 12), "secondary-cell"),
+    );
+    return row;
+  });
+  $("docker-networks-rows").replaceChildren(...rows);
 }
 
 function renderContainers(containers) {
@@ -400,6 +474,10 @@ function actionCell(container) {
 }
 
 async function mutateContainer(id, action) {
+  if (["stop", "kill"].includes(action)) {
+    const ok = await confirmAction(`Executar "${action}" no container ${id.slice(0, 12)}?`, "Confirmar ação no Docker");
+    if (!ok) return;
+  }
   try {
     await request(`/api/v1/docker/containers/${encodeURIComponent(id)}/actions`, {
       method: "POST",
@@ -428,7 +506,8 @@ async function loadServices() {
       return;
     }
     $("services-status").textContent = `System state: ${status.state}${status.error ? ` · ${status.error}` : ""}`;
-    state.units = await request("/api/v1/services");
+    const kind = $("service-kind")?.value || "service";
+    state.units = await request(`/api/v1/services?kind=${encodeURIComponent(kind)}`);
     renderServices();
   } catch (error) {
     $("services-status").textContent = error.message;
@@ -450,11 +529,13 @@ function renderServices() {
     const buttons = document.createElement("div");
     buttons.className = "row-actions";
     buttons.append(actionButton("Logs", () => openServiceLogs(unit.name)));
-    if (unit.active_state === "active") {
-      buttons.append(actionButton("Restart", () => mutateService(unit.name, "restart")));
-      buttons.append(actionButton("Stop", () => mutateService(unit.name, "stop"), "danger"));
-    } else {
-      buttons.append(actionButton("Start", () => mutateService(unit.name, "start")));
+    if (!unit.unit_type || unit.unit_type === "service") {
+      if (unit.active_state === "active") {
+        buttons.append(actionButton("Restart", () => mutateService(unit.name, "restart")));
+        buttons.append(actionButton("Stop", () => mutateService(unit.name, "stop"), "danger"));
+      } else {
+        buttons.append(actionButton("Start", () => mutateService(unit.name, "start")));
+      }
     }
     buttons.append(actionButton("Ask AI", () => openAiFor("service", unit.name, unit.name), "ai"));
     actions.append(buttons);
@@ -471,6 +552,10 @@ function renderServices() {
 }
 
 async function mutateService(unit, action) {
+  if (["stop", "disable"].includes(action)) {
+    const ok = await confirmAction(`Executar "${action}" na unit ${unit}?`, "Confirmar ação no systemd");
+    if (!ok) return;
+  }
   try {
     await request(`/api/v1/services/${encodeURIComponent(unit)}/actions`, {
       method: "POST",
@@ -542,6 +627,9 @@ function startLogStream() {
   state.logPaused = false;
   renderStreamLogs();
   const query = new URLSearchParams({ source, target, tail: "300" });
+  const level = $("stream-log-level").value;
+  const priorityMap = { error: "err", warning: "warning", info: "info" };
+  if (source === "systemd" && priorityMap[level]) query.set("priority", priorityMap[level]);
   const stream = new EventSource(`/api/v1/logs/events?${query}`);
   let terminalMessage = false;
   state.logStream = stream;
@@ -729,7 +817,16 @@ async function removeProject(project) {
 async function loadAudit() {
   setTableMessage("audit-rows", 7, "Carregando trilha de auditoria…");
   try {
-    const events = await request("/api/v1/audit?limit=200");
+    const params = new URLSearchParams({ limit: "200" });
+    const origin = $("audit-origin")?.value;
+    const result = $("audit-result")?.value;
+    const actor = $("audit-actor")?.value.trim();
+    const action = $("audit-action")?.value.trim();
+    if (origin) params.set("origin", origin);
+    if (result) params.set("result", result);
+    if (actor) params.set("actor", actor);
+    if (action) params.set("action", action);
+    const events = await request(`/api/v1/audit?${params.toString()}`);
     if (!events.length) {
       setTableMessage("audit-rows", 7, "Nenhuma operação modificadora registrada.");
       return;
@@ -777,6 +874,34 @@ async function loadDoctor() {
       confidence.className = "confidence";
       confidence.textContent = `CONFIDENCE ${(finding.confidence * 100).toFixed(0)}% · ${finding.category}`;
       card.append(header, details, confidence);
+      if ((finding.causes && finding.causes.length) || (finding.recommendations && finding.recommendations.length) || finding.impact) {
+        const hints = document.createElement("div");
+        hints.className = "finding-hints";
+        if (finding.impact) {
+          const impactEl = document.createElement("div");
+          impactEl.textContent = `Impacto: ${finding.impact}`;
+          hints.append(impactEl);
+        }
+        if (finding.causes && finding.causes.length) {
+          const list = document.createElement("ul");
+          finding.causes.forEach((cause) => {
+            const li = document.createElement("li");
+            li.textContent = `Causa provável: ${cause}`;
+            list.append(li);
+          });
+          hints.append(list);
+        }
+        if (finding.recommendations && finding.recommendations.length) {
+          const list = document.createElement("ul");
+          finding.recommendations.forEach((rec) => {
+            const li = document.createElement("li");
+            li.textContent = `Recomendação: ${rec}`;
+            list.append(li);
+          });
+          hints.append(list);
+        }
+        card.append(hints);
+      }
       return card;
     });
     $("doctor-findings").replaceChildren(...cards);
@@ -1941,5 +2066,292 @@ for (const action of ["sleep", "stop", "archive", "delete"]) {
 }
 $("session-refresh").addEventListener("click", () => { void loadSessionWorkspace(); });
 $("session-rename-form").addEventListener("submit", (event) => { event.preventDefault(); void sessionOperation("rename", $("session-name").value); });
+
+
+function confirmAction(message, title = "Confirmar ação") {
+  const dialog = $("confirm-dialog");
+  if (!dialog || typeof dialog.showModal !== "function") {
+    return Promise.resolve(window.confirm(message));
+  }
+  $("confirm-title").textContent = title;
+  $("confirm-message").textContent = message;
+  return new Promise((resolve) => {
+    const cleanup = (accepted) => {
+      $("confirm-accept").removeEventListener("click", onAccept);
+      $("confirm-cancel").removeEventListener("click", onCancel);
+      $("close-confirm").removeEventListener("click", onCancel);
+      dialog.removeEventListener("cancel", onCancel);
+      if (dialog.open) dialog.close();
+      resolve(accepted);
+    };
+    const onAccept = () => cleanup(true);
+    const onCancel = () => cleanup(false);
+    $("confirm-accept").addEventListener("click", onAccept);
+    $("confirm-cancel").addEventListener("click", onCancel);
+    $("close-confirm").addEventListener("click", onCancel);
+    dialog.addEventListener("cancel", onCancel);
+    dialog.showModal();
+  });
+}
+
+async function refreshOverviewAlerts() {
+  const strip = $("overview-alerts");
+  if (!strip) return;
+  try {
+    const alerts = await request("/api/v1/alerts");
+    const active = alerts.filter((item) => item.active === 1);
+    if (!active.length) {
+      strip.hidden = true;
+      strip.replaceChildren();
+      return;
+    }
+    strip.hidden = false;
+    strip.className = `alert-strip ${active.some((item) => item.severity === "critical") ? "critical" : ""}`.trim();
+    const text = document.createElement("span");
+    text.textContent = `${active.length} alerta(s) ativo(s): ${active.map((a) => a.title).join(", ")}`;
+    const actions = document.createElement("div");
+    actions.className = "alert-strip-actions";
+    actions.append(actionButton("Ver alertas", () => {
+      document.querySelector('.nav-item[data-page="admin"]')?.click();
+    }));
+    strip.replaceChildren(text, actions);
+  } catch (_) { /* overview alert strip is non-blocking */ }
+}
+
+async function loadAdmin() {
+  const isAdmin = state.user?.role === "admin";
+  if ($("users-panel")) $("users-panel").hidden = !isAdmin;
+  if ($("backups-panel")) $("backups-panel").hidden = !isAdmin;
+  await Promise.all([
+    loadAlertsTable(),
+    loadSessionsTable(),
+    isAdmin ? loadBackupsTable() : Promise.resolve(),
+    ["admin", "operator"].includes(state.user?.role) ? loadAutomationRuns() : Promise.resolve(),
+    isAdmin ? loadUsersTable() : Promise.resolve(),
+  ]);
+}
+
+async function loadAlertsTable() {
+  try {
+    const alerts = await request("/api/v1/alerts");
+    if (!alerts.length) {
+      setTableMessage("alerts-rows", 5, "Nenhum alerta registrado.");
+      return;
+    }
+    const rows = alerts.map((alert) => {
+      const row = document.createElement("tr");
+      const actions = document.createElement("td");
+      actions.className = "align-right";
+      if (alert.active === 1 && !alert.acknowledged_at && ["admin", "operator"].includes(state.user?.role)) {
+        actions.append(actionButton("Reconhecer", async () => {
+          await request(`/api/v1/alerts/${encodeURIComponent(alert.id)}/ack`, { method: "POST" });
+          toast("Alerta reconhecido.");
+          await Promise.all([loadAlertsTable(), refreshOverviewAlerts()]);
+        }));
+      } else {
+        actions.textContent = alert.acknowledged_at ? "Reconhecido" : (alert.active === 1 ? "Ativo" : "Resolvido");
+      }
+      row.append(
+        tableCell(alert.title, "primary-cell"),
+        statusCell(alert.severity, alert.active === 1 ? alert.severity : "resolvido"),
+        tableCell(alert.details, "secondary-cell"),
+        tableCell(new Date(alert.last_seen_at * 1000).toLocaleString()),
+        actions,
+      );
+      return row;
+    });
+    $("alerts-rows").replaceChildren(...rows);
+  } catch (error) { setTableMessage("alerts-rows", 5, error.message); }
+}
+
+async function loadBackupsTable() {
+  try {
+    const backups = await request("/api/v1/backups");
+    if (!backups.length) {
+      setTableMessage("backups-rows", 5, "Nenhum backup criado.");
+      return;
+    }
+    const rows = backups.map((item) => {
+      const row = document.createElement("tr");
+      const actions = document.createElement("td");
+      actions.className = "align-right";
+      actions.append(actionButton("Excluir", async () => {
+        if (!(await confirmAction(`Excluir o backup "${item.name}" do disco?`, "Confirmar exclusão de backup"))) return;
+        await request(`/api/v1/backups/${encodeURIComponent(item.id)}`, { method: "DELETE" });
+        toast("Backup removido.");
+        await loadBackupsTable();
+      }, "danger"));
+      row.append(
+        tableCell(item.name, "primary-cell"),
+        statusCell(item.status === "completed" ? "running" : "failed", item.status),
+        tableCell(item.size_bytes != null ? bytes(item.size_bytes) : "—"),
+        tableCell(new Date(item.started_at * 1000).toLocaleString()),
+        actions,
+      );
+      return row;
+    });
+    $("backups-rows").replaceChildren(...rows);
+  } catch (error) { setTableMessage("backups-rows", 5, error.message); }
+}
+
+async function loadAutomationRuns() {
+  try {
+    const runs = await request("/api/v1/automation/runs");
+    if (!runs.length) {
+      setTableMessage("automation-rows", 5, "Nenhuma execução periódica registrada ainda.");
+      return;
+    }
+    const rows = runs.map((run) => {
+      const row = document.createElement("tr");
+      row.append(
+        tableCell(run.job_name, "primary-cell"),
+        statusCell(run.status === "ok" ? "running" : "failed", run.status),
+        tableCell(run.summary, "secondary-cell"),
+        tableCell(`${run.duration_ms} ms`),
+        tableCell(new Date(run.ran_at * 1000).toLocaleString()),
+      );
+      return row;
+    });
+    $("automation-rows").replaceChildren(...rows);
+  } catch (error) { setTableMessage("automation-rows", 5, error.message); }
+}
+
+async function loadSessionsTable() {
+  try {
+    const query = state.user?.role === "admin" ? "?all=true" : "";
+    const sessions = await request(`/api/v1/auth/sessions${query}`);
+    if (!sessions.length) {
+      setTableMessage("sessions-rows", 4, "Nenhuma sessão ativa.");
+      return;
+    }
+    const rows = sessions.map((sess) => {
+      const row = document.createElement("tr");
+      const actions = document.createElement("td");
+      actions.className = "align-right";
+      if (sess.current) {
+        actions.textContent = "Atual";
+      } else {
+        actions.append(actionButton("Revogar", async () => {
+          if (!(await confirmAction(`Revogar a sessão de ${sess.username} (${sess.source_ip || "IP desconhecido"})?`, "Revogar sessão"))) return;
+          await request(`/api/v1/auth/sessions/${encodeURIComponent(sess.id)}`, { method: "DELETE" });
+          toast("Sessão revogada.");
+          await loadSessionsTable();
+        }, "danger"));
+      }
+      row.append(
+        tableCell(sess.username, "primary-cell"),
+        tableCell(sess.source_ip || "—"),
+        tableCell(new Date(sess.expires_at * 1000).toLocaleString()),
+        actions,
+      );
+      return row;
+    });
+    $("sessions-rows").replaceChildren(...rows);
+  } catch (error) { setTableMessage("sessions-rows", 4, error.message); }
+}
+
+async function loadUsersTable() {
+  try {
+    const users = await request("/api/v1/users");
+    if (!users.length) {
+      setTableMessage("users-rows", 5, "Nenhum usuário.");
+      return;
+    }
+    const rows = users.map((u) => {
+      const row = document.createElement("tr");
+      const actions = document.createElement("td");
+      actions.className = "align-right";
+      if (u.id !== state.user?.id) {
+        const toggleLabel = u.enabled === 1 ? "Desativar" : "Ativar";
+        actions.append(actionButton(toggleLabel, async () => {
+          const nextEnabled = u.enabled !== 1;
+          if (!nextEnabled && !(await confirmAction(`Desativar o usuário "${u.username}" e encerrar suas sessões?`, "Desativar usuário"))) return;
+          await request(`/api/v1/users/${encodeURIComponent(u.id)}`, {
+            method: "PATCH",
+            body: JSON.stringify({ enabled: nextEnabled }),
+          });
+          toast(`Usuário ${u.username} ${nextEnabled ? "ativado" : "desativado"}.`);
+          await loadUsersTable();
+        }, u.enabled === 1 ? "danger" : ""));
+      } else {
+        actions.textContent = "Você";
+      }
+      row.append(
+        tableCell(u.username, "primary-cell"),
+        tableCell(u.role),
+        statusCell(u.enabled === 1 ? "running" : "stopped", u.enabled === 1 ? "ativo" : "desativado"),
+        tableCell(new Date(u.created_at * 1000).toLocaleDateString()),
+        actions,
+      );
+      return row;
+    });
+    $("users-rows").replaceChildren(...rows);
+  } catch (error) { setTableMessage("users-rows", 5, error.message); }
+}
+
+document.querySelectorAll("#docker-tabs .subtab").forEach((tab) => {
+  tab.addEventListener("click", () => {
+    activeDockerTab = tab.dataset.dockerTab;
+    document.querySelectorAll("#docker-tabs .subtab").forEach((item) => item.classList.toggle("active", item === tab));
+    ["containers", "images", "volumes", "networks"].forEach((name) => {
+      const panel = $(`docker-panel-${name}`);
+      if (panel) panel.hidden = name !== activeDockerTab;
+    });
+    void loadDocker();
+  });
+});
+
+$("service-kind")?.addEventListener("change", () => { void loadServices(); });
+$("audit-origin")?.addEventListener("change", () => { void loadAudit(); });
+$("audit-result")?.addEventListener("change", () => { void loadAudit(); });
+$("audit-actor")?.addEventListener("change", () => { void loadAudit(); });
+$("audit-action")?.addEventListener("change", () => { void loadAudit(); });
+$("refresh-admin")?.addEventListener("click", () => { void loadAdmin(); });
+
+$("backup-form")?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  try {
+    const name = $("backup-name").value.trim();
+    await request("/api/v1/backups", { method: "POST", body: JSON.stringify({ name: name || null }) });
+    $("backup-name").value = "";
+    toast("Backup SQLite criado e verificado.");
+    await loadBackupsTable();
+  } catch (error) { toast(error.message, true); }
+});
+
+$("password-form")?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  try {
+    await request("/api/v1/auth/password", {
+      method: "POST",
+      body: JSON.stringify({
+        current_password: $("current-password").value,
+        new_password: $("new-password").value,
+      }),
+    });
+    $("current-password").value = "";
+    $("new-password").value = "";
+    toast("Senha atualizada; outras sessões foram encerradas.");
+    await loadSessionsTable();
+  } catch (error) { toast(error.message, true); }
+});
+
+$("create-user-form")?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  try {
+    await request("/api/v1/users", {
+      method: "POST",
+      body: JSON.stringify({
+        username: $("new-user-name").value.trim(),
+        password: $("new-user-password").value,
+        role: $("new-user-role").value,
+      }),
+    });
+    $("new-user-name").value = "";
+    $("new-user-password").value = "";
+    toast("Usuário criado.");
+    await loadUsersTable();
+  } catch (error) { toast(error.message, true); }
+});
 
 boot();

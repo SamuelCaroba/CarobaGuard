@@ -25,6 +25,10 @@ pub struct Finding {
     pub details: String,
     pub confidence: f32,
     pub evidence: serde_json::Value,
+    pub causes: Vec<String>,
+    pub recommendations: Vec<String>,
+    pub impact: Option<String>,
+    pub suggested_action: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -319,6 +323,8 @@ fn finding(
     confidence: f32,
     evidence: serde_json::Value,
 ) -> Finding {
+    let (causes, recommendations, impact, suggested_action) =
+        diagnose_hints(category, severity);
     Finding {
         category,
         severity,
@@ -326,6 +332,96 @@ fn finding(
         details: details.to_owned(),
         confidence,
         evidence,
+        causes,
+        recommendations,
+        impact,
+        suggested_action,
+    }
+}
+
+fn diagnose_hints(
+    category: &str,
+    severity: Severity,
+) -> (Vec<String>, Vec<String>, Option<String>, Option<String>) {
+    if !matches!(severity, Severity::Warning | Severity::Critical) {
+        return (Vec::new(), Vec::new(), None, None);
+    }
+    match category {
+        "cpu" => (
+            vec![
+                "Processo de aplicação ou build consumindo CPU contínua".to_owned(),
+                "Container ou serviço em loop de reinicialização".to_owned(),
+            ],
+            vec![
+                "Verifique o processo líder no terminal (htop/top) ou estatísticas de containers".to_owned(),
+                "Avalie ativar o Performance Mode se a carga for persistente".to_owned(),
+            ],
+            Some("Aumento de latência e contenção de fila de CPU no host".to_owned()),
+            Some("Inspecionar processos e containers em execução".to_owned()),
+        ),
+        "memory" | "swap" => (
+            vec![
+                "Vazamento de memória ou cache sem limite em container/serviço".to_owned(),
+                "Memória física insuficiente para a carga atual".to_owned(),
+            ],
+            vec![
+                "Defina memory limits nos containers e revise serviços com maior RSS".to_owned(),
+                "Monitore paginação para evitar acionamento do OOM killer".to_owned(),
+            ],
+            Some("Risco de OOM killer encerrar processos críticos".to_owned()),
+            Some("Revisar consumo de RAM por container/serviço".to_owned()),
+        ),
+        "disk" => (
+            vec![
+                "Acúmulo de logs, imagens Docker antigas ou snapshots sem rotação".to_owned(),
+            ],
+            vec![
+                "Verifique diretórios grandes com du/ncdu e rode limpeza controlada de logs/imagens".to_owned(),
+            ],
+            Some("Falha de escrita em banco SQLite, journald e containers".to_owned()),
+            Some("Liberar espaço em disco no volume raiz".to_owned()),
+        ),
+        "temperature" => (
+            vec![
+                "Carga sustentada alta, ventilação obstruída ou perfil térmico agressivo".to_owned(),
+            ],
+            vec![
+                "Reduza carga imediata e verifique fluxo de ar/cooler do equipamento".to_owned(),
+            ],
+            Some("Thermal throttling e risco de desligamento por proteção de hardware".to_owned()),
+            Some("Verificar sensores e reduzir carga de CPU".to_owned()),
+        ),
+        "services" => (
+            vec![
+                "Erro de configuração, dependência ausente ou crash recorrente de unit".to_owned(),
+            ],
+            vec![
+                "Abra os logs do serviço falho na aba Logs ou Serviços para ver o traceback".to_owned(),
+            ],
+            Some("Funcionalidade dependente do serviço indisponível".to_owned()),
+            Some("Inspecionar journalctl da unit com falha".to_owned()),
+        ),
+        "docker" => (
+            vec![
+                "Daemon Docker parado ou usuário do CarobaGuard sem permissão no grupo docker".to_owned(),
+            ],
+            vec![
+                "Confirme o status de docker.service e permissões em /var/run/docker.sock".to_owned(),
+            ],
+            Some("Gerenciamento e métricas de containers indisponíveis".to_owned()),
+            Some("Verificar docker.service e permissões do socket".to_owned()),
+        ),
+        "security" => (
+            vec![
+                "Bind em interface não-loopback sem CAROBAGUARD_COOKIE_SECURE=true".to_owned(),
+            ],
+            vec![
+                "Use túnel SSH/Tailscale ou reverse proxy HTTPS com CAROBAGUARD_COOKIE_SECURE=true".to_owned(),
+            ],
+            Some("Cookie de sessão trafegando sem flag Secure em rede não confiável".to_owned()),
+            Some("Restringir bind para 127.0.0.1 ou habilitar HTTPS + Secure cookie".to_owned()),
+        ),
+        _ => (Vec::new(), Vec::new(), None, None),
     }
 }
 

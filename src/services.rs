@@ -51,10 +51,16 @@ struct RawUnit {
 #[derive(Debug, Serialize)]
 pub struct UnitSummary {
     pub name: String,
+    pub unit_type: String,
     pub description: String,
     pub load_state: String,
     pub active_state: String,
     pub sub_state: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UnitsQuery {
+    kind: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -118,10 +124,22 @@ impl SystemdService {
     }
 
     pub async fn units(&self) -> anyhow::Result<Vec<UnitSummary>> {
+        self.units_of_kind("service").await
+    }
+
+    pub async fn units_of_kind(&self, kind: &str) -> anyhow::Result<Vec<UnitSummary>> {
+        let type_flag = match kind {
+            "service" => "--type=service",
+            "timer" => "--type=timer",
+            "socket" => "--type=socket",
+            "target" => "--type=target",
+            "all" => "--type=service,timer,socket,target",
+            _ => anyhow::bail!("unsupported systemd unit kind"),
+        };
         let output = self
             .command_output(&[
                 "list-units",
-                "--type=service",
+                type_flag,
                 "--all",
                 "--no-pager",
                 "--output=json",
@@ -130,18 +148,27 @@ impl SystemdService {
         let raw: Vec<RawUnit> = serde_json::from_slice(&output)?;
         Ok(raw
             .into_iter()
-            .map(|unit| UnitSummary {
-                name: unit.unit,
-                description: unit.description,
-                load_state: unit.load,
-                active_state: unit.active,
-                sub_state: unit.sub,
+            .map(|unit| {
+                let unit_type = unit
+                    .unit
+                    .rsplit('.')
+                    .next()
+                    .unwrap_or("service")
+                    .to_owned();
+                UnitSummary {
+                    name: unit.unit,
+                    unit_type,
+                    description: unit.description,
+                    load_state: unit.load,
+                    active_state: unit.active,
+                    sub_state: unit.sub,
+                }
             })
             .collect())
     }
 
     pub async fn details(&self, unit: &str) -> anyhow::Result<UnitDetails> {
-        validate_unit(unit)?;
+        validate_inspectable_unit(unit)?;
         let output = self
             .command_output(&[
                 "show",
@@ -191,7 +218,7 @@ impl SystemdService {
         lines: usize,
         since: Option<&str>,
     ) -> anyhow::Result<String> {
-        validate_unit(unit)?;
+        validate_inspectable_unit(unit)?;
         let lines = lines.clamp(1, 2000).to_string();
         let mut command = Command::new(&self.journalctl);
         command.args([
@@ -226,7 +253,16 @@ impl SystemdService {
     }
 
     pub(crate) fn follow_logs_command(&self, unit: &str, lines: usize) -> anyhow::Result<Command> {
-        validate_unit(unit)?;
+        self.follow_logs_command_filtered(unit, lines, None)
+    }
+
+    pub(crate) fn follow_logs_command_filtered(
+        &self,
+        unit: &str,
+        lines: usize,
+        priority: Option<&str>,
+    ) -> anyhow::Result<Command> {
+        validate_inspectable_unit(unit)?;
         let lines = lines.clamp(1, 2000).to_string();
         let mut command = Command::new(&self.journalctl);
         command.args([
@@ -238,6 +274,10 @@ impl SystemdService {
             "--no-pager",
             "--output=short-iso-precise",
         ]);
+        if let Some(priority) = priority {
+            validate_priority(priority)?;
+            command.args(["--priority", priority]);
+        }
         command
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -267,13 +307,42 @@ impl SystemdService {
 
 fn validate_unit(unit: &str) -> anyhow::Result<()> {
     anyhow::ensure!(
-        unit.ends_with(".service")
-            && unit.len() <= 256
-            && unit.bytes().all(|byte| {
-                byte.is_ascii_alphanumeric()
-                    || matches!(byte, b'_' | b'-' | b'.' | b'@' | b':' | b'\\')
-            }),
+        unit.ends_with(".service") && is_safe_unit_chars(unit),
         "invalid systemd service name"
+    );
+    Ok(())
+}
+
+fn validate_inspectable_unit(unit: &str) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        (unit.ends_with(".service")
+            || unit.ends_with(".timer")
+            || unit.ends_with(".socket")
+            || unit.ends_with(".target"))
+            && is_safe_unit_chars(unit),
+        "invalid systemd unit name"
+    );
+    Ok(())
+}
+
+fn is_safe_unit_chars(unit: &str) -> bool {
+    !unit.is_empty()
+        && !unit.starts_with('-')
+        && unit.len() <= 256
+        && unit.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric()
+                || matches!(byte, b'_' | b'-' | b'.' | b'@' | b':' | b'\\')
+        })
+}
+
+fn validate_priority(priority: &str) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        matches!(
+            priority,
+            "emerg" | "alert" | "crit" | "err" | "warning" | "notice" | "info" | "debug"
+                | "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7"
+        ),
+        "invalid journal priority"
     );
     Ok(())
 }
@@ -328,10 +397,16 @@ pub async fn status(State(state): State<AppState>, _user: AuthUser) -> Json<Syst
 pub async fn units(
     State(state): State<AppState>,
     _user: AuthUser,
+    Query(query): Query<UnitsQuery>,
 ) -> ApiResult<Json<Vec<UnitSummary>>> {
-    Ok(Json(state.systemd.units().await.map_err(|error| {
-        ApiError::service_unavailable(error.to_string())
-    })?))
+    let kind = query.kind.as_deref().unwrap_or("service");
+    Ok(Json(
+        state
+            .systemd
+            .units_of_kind(kind)
+            .await
+            .map_err(|error| ApiError::service_unavailable(error.to_string()))?,
+    ))
 }
 
 pub async fn details(

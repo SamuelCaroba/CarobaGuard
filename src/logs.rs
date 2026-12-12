@@ -57,6 +57,7 @@ pub struct LogQuery {
     target: String,
     tail: Option<usize>,
     since: Option<i64>,
+    priority: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -97,7 +98,7 @@ pub async fn events(
             )
             .await?
         }
-        LogSource::Systemd => systemd_stream(state.systemd.clone(), &query.target, tail)?,
+        LogSource::Systemd => systemd_stream(state.systemd.clone(), &query.target, tail, query.priority.as_deref())?,
     };
 
     let events = stream! {
@@ -133,9 +134,10 @@ fn systemd_stream(
     service: crate::services::SystemdService,
     unit: &str,
     tail: usize,
+    priority: Option<&str>,
 ) -> ApiResult<mpsc::Receiver<LogMessage>> {
     let mut command = service
-        .follow_logs_command(unit, tail)
+        .follow_logs_command_filtered(unit, tail, priority)
         .map_err(|error| ApiError::bad_request(error.to_string()))?;
     let mut child = command
         .spawn()

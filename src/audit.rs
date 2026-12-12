@@ -4,12 +4,13 @@ use axum::{
 };
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
-use sqlx::{FromRow, SqlitePool};
+use sqlx::{FromRow, QueryBuilder, Sqlite, SqlitePool};
 use uuid::Uuid;
 
 use crate::{
     AppState,
-    auth::AuthUser,
+    auth::{AuthUser, Role},
+    db,
     error::{ApiError, ApiResult},
 };
 
@@ -77,24 +78,88 @@ pub struct AuditEvent {
 pub struct AuditQuery {
     limit: Option<i64>,
     offset: Option<i64>,
+    origin: Option<String>,
+    action: Option<String>,
+    actor: Option<String>,
+    result: Option<String>,
+    since: Option<i64>,
 }
 
 pub async fn list(
     State(state): State<AppState>,
-    _user: AuthUser,
+    user: AuthUser,
     Query(query): Query<AuditQuery>,
 ) -> ApiResult<Json<Vec<AuditEvent>>> {
-    let events = sqlx::query_as::<_, AuditEvent>(
+    user.role.require(Role::Viewer)?;
+    let mut builder: QueryBuilder<'_, Sqlite> = QueryBuilder::new(
         "SELECT id, actor_user_id, actor_name, origin, action, target, command, result, \
          duration_ms, exit_code, ai_session_id, ai_permission_mode, metadata_json, created_at \
-         FROM audit_events ORDER BY created_at DESC LIMIT ? OFFSET ?",
-    )
-    .bind(query.limit.unwrap_or(100).clamp(1, 500))
-    .bind(query.offset.unwrap_or(0).max(0))
-    .fetch_all(&state.db)
-    .await
-    .map_err(ApiError::internal)?;
+         FROM audit_events WHERE 1=1",
+    );
+    if let Some(origin) = query
+        .origin
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+    {
+        builder.push(" AND origin = ").push_bind(origin);
+    }
+    if let Some(result) = query
+        .result
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+    {
+        builder.push(" AND result = ").push_bind(result);
+    }
+    if let Some(action) = query
+        .action
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+    {
+        let pattern = format!("%{action}%");
+        builder.push(" AND action LIKE ").push_bind(pattern);
+    }
+    if let Some(actor) = query
+        .actor
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+    {
+        let pattern = format!("%{actor}%");
+        builder.push(" AND actor_name LIKE ").push_bind(pattern);
+    }
+    if let Some(since) = query.since {
+        builder.push(" AND created_at >= ").push_bind(since);
+    }
+    builder
+        .push(" ORDER BY created_at DESC LIMIT ")
+        .push_bind(query.limit.unwrap_or(100).clamp(1, 500))
+        .push(" OFFSET ")
+        .push_bind(query.offset.unwrap_or(0).max(0));
+
+    let events = builder
+        .build_query_as::<AuditEvent>()
+        .fetch_all(&state.db)
+        .await
+        .map_err(ApiError::internal)?;
     Ok(Json(events))
+}
+
+pub async fn prune_old_events(pool: &SqlitePool) -> anyhow::Result<u64> {
+    let days: i64 = db::setting(pool, "audit_retention_days")
+        .await?
+        .and_then(|value| value.parse::<i64>().ok())
+        .unwrap_or(90)
+        .clamp(7, 3650);
+    let cutoff = Utc::now().timestamp() - days * 86_400;
+    let deleted = sqlx::query("DELETE FROM audit_events WHERE created_at < ?")
+        .bind(cutoff)
+        .execute(pool)
+        .await?
+        .rows_affected();
+    Ok(deleted)
 }
 
 #[cfg(test)]

@@ -1,6 +1,8 @@
+pub mod alerts;
 pub mod api;
 pub mod audit;
 pub mod auth;
+pub mod backups;
 pub mod config;
 pub mod context;
 pub mod db;

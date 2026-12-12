@@ -675,6 +675,7 @@ mod tests {
             role: Role::Admin,
             session_id: "login".into(),
             csrf_token: "csrf".into(),
+            expires_at: 3600,
         };
         sqlx::query("INSERT INTO users(id,username,password_hash,role,created_at,updated_at) VALUES(?,?,'unused','admin',0,0)").bind(&user.id).bind(&user.username).execute(&pool).await.unwrap();
         let binary = temp.path().join("fake-opencode");

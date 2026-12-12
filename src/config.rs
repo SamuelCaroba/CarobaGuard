@@ -18,6 +18,7 @@ pub struct Config {
     pub terminal_max_duration_seconds: u64,
     pub log_max_streams: usize,
     pub project_roots: Vec<PathBuf>,
+    pub trusted_proxies: Vec<IpAddr>,
 }
 
 impl Config {
@@ -64,6 +65,7 @@ impl Config {
             bail!("CAROBAGUARD_LOG_MAX_STREAMS must be between 1 and 64");
         }
         let project_roots = project_roots()?;
+        let trusted_proxies = parse_ip_list("CAROBAGUARD_TRUSTED_PROXIES")?;
 
         Ok(Self {
             bind: SocketAddr::new(host, port),
@@ -76,6 +78,7 @@ impl Config {
             terminal_max_duration_seconds,
             log_max_streams,
             project_roots,
+            trusted_proxies,
         })
     }
 
@@ -93,6 +96,7 @@ impl Config {
             terminal_max_duration_seconds: 14_400,
             log_max_streams: 8,
             project_roots: vec![project_root],
+            trusted_proxies: Vec::new(),
         }
     }
 }
@@ -130,6 +134,20 @@ where
                 .with_context(|| format!("{name} must be an integer"))
         },
     )
+}
+
+fn parse_ip_list(name: &str) -> anyhow::Result<Vec<IpAddr>> {
+    let Some(raw) = env::var(name).ok() else {
+        return Ok(Vec::new());
+    };
+    raw.split(',')
+        .map(str::trim)
+        .filter(|item| !item.is_empty())
+        .map(|item| {
+            item.parse::<IpAddr>()
+                .with_context(|| format!("{name} contains invalid IP address: {item}"))
+        })
+        .collect()
 }
 
 fn project_roots() -> anyhow::Result<Vec<PathBuf>> {

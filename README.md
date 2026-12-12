@@ -152,6 +152,7 @@ O instalador grava `~/.config/carobaguard/carobaguard.env`. Após editar, execut
 | `CAROBAGUARD_TERMINAL_IDLE_TIMEOUT_SECONDS` | `900` | Timeout de terminal ocioso |
 | `CAROBAGUARD_TERMINAL_MAX_DURATION_SECONDS` | `14400` | Duração máxima de um terminal |
 | `CAROBAGUARD_LOG_MAX_STREAMS` | `8` | Streams simultâneos de logs |
+| `CAROBAGUARD_TRUSTED_PROXIES` | vazio | IPs de reverse proxies confiáveis (separados por vírgula) para `X-Forwarded-For` |
 
 Docker exige que o usuário tenha acesso a `/var/run/docker.sock`. Operações systemd seguem polkit e os privilégios reais desse usuário; o CarobaGuard não eleva privilégios magicamente.
 
